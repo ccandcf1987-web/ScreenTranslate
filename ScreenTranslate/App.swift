@@ -93,9 +93,9 @@ final class PiP: NSObject, AVPictureInPictureControllerDelegate {
             self?.player?.seek(to:.zero); self?.player?.play()
         }
         let layer = AVPlayerLayer(player:player)
-        layer.frame = CGRect(x:0,y:0,width:320,height:180)
+        layer.frame = CGRect(x:20,y:600,width:320,height:180)
         if let win = UIApplication.shared.connectedScenes.compactMap({$0 as? UIWindowScene}).first?.windows.first {
-            layer.opacity = 0.01
+            layer.opacity = 1
             win.layer.addSublayer(layer)
         }
         guard AVPictureInPictureController.isPictureInPictureSupported() else { return }
