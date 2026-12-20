@@ -88,8 +88,16 @@ final class PiP: NSObject, AVPictureInPictureControllerDelegate {
         let img = render(text:text)
         guard let url = makeVideo(image:img) else { return }
         player = AVPlayer(url:url); player?.isMuted = true
+        player?.actionAtItemEnd = .none
+        NotificationCenter.default.addObserver(forName:.AVPlayerItemDidPlayToEndTime, object:player?.currentItem, queue:.main) { [weak self] _ in
+            self?.player?.seek(to:.zero); self?.player?.play()
+        }
         let layer = AVPlayerLayer(player:player)
         layer.frame = CGRect(x:0,y:0,width:320,height:180)
+        if let win = UIApplication.shared.connectedScenes.compactMap({$0 as? UIWindowScene}).first?.windows.first {
+            layer.opacity = 0.01
+            win.layer.addSublayer(layer)
+        }
         guard AVPictureInPictureController.isPictureInPictureSupported() else { return }
         controller = AVPictureInPictureController(playerLayer:layer)
         controller?.delegate = self
