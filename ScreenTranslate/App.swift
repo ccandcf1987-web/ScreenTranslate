@@ -114,6 +114,7 @@ final class PiP: NSObject, AVPictureInPictureControllerDelegate {
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput:input, sourcePixelBufferAttributes:[
             kCVPixelBufferPixelFormatTypeKey as String:kCVPixelFormatType_32ARGB,
             kCVPixelBufferWidthKey as String:640, kCVPixelBufferHeightKey as String:360])
+        input.expectsMediaDataInRealTime = false
         writer.add(input); writer.startWriting(); writer.startSession(atSourceTime:.zero)
         var pb: CVPixelBuffer?
         CVPixelBufferPoolCreatePixelBuffer(nil, adaptor.pixelBufferPool!, &pb)
@@ -124,7 +125,7 @@ final class PiP: NSObject, AVPictureInPictureControllerDelegate {
             space:CGColorSpaceCreateDeviceRGB(), bitmapInfo:CGImageAlphaInfo.noneSkipFirst.rawValue)
         if let cg = image.cgImage { ctx?.draw(cg, in:CGRect(x:0,y:0,width:640,height:360)) }
         CVPixelBufferUnlockBaseAddress(buf, [])
-        for t in [0, 30, 60] { adaptor.append(buf, withPresentationTime:CMTime(value:CMTimeValue(t), timescale:10)) }
+        for t in [0, 30, 60] { while !input.isReadyForMoreMediaData { Thread.sleep(forTimeInterval:0.05) }; adaptor.append(buf, withPresentationTime:CMTime(value:CMTimeValue(t), timescale:10)) }
         input.markAsFinished()
         let sem = DispatchSemaphore(value:0); writer.finishWriting { sem.signal() }; sem.wait()
         return url
