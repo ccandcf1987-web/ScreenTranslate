@@ -1,0 +1,15 @@
+name: ScreenTranslate
+options:
+  bundleIdPrefix: com.king
+targets:
+  ScreenTranslate:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources: [ScreenTranslate]
+    info:
+      path: ScreenTranslate/Info.plist
+      properties:
+        UILaunchStoryboardName: ""
+        UIBackgroundModes: [audio]
+        NSPhotoLibraryUsageDescription: 选取截图进行翻译

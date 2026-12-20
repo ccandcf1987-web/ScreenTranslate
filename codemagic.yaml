@@ -1,0 +1,20 @@
+workflows:
+  ios-unsigned:
+    name: ScreenTranslate iOS unsigned
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      xcode: 16.4
+    scripts:
+      - name: Install XcodeGen
+        script: brew install xcodegen
+      - name: Generate project
+        script: xcodegen generate
+      - name: Build unsigned IPA
+        script: |
+          xcodebuild -project ScreenTranslate.xcodeproj -scheme ScreenTranslate -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+          mkdir -p Payload
+          cp -r build/Build/Products/Release-iphoneos/ScreenTranslate.app Payload/
+          zip -r ScreenTranslate-IPA.zip Payload
+    artifacts:
+      - ScreenTranslate-IPA.zip
