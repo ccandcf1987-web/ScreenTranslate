@@ -15,6 +15,6 @@ workflows:
           xcodebuild -project ScreenTranslate.xcodeproj -scheme ScreenTranslate -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
           mkdir -p Payload
           cp -r build/Build/Products/Release-iphoneos/ScreenTranslate.app Payload/
-          zip -r ScreenTranslate-IPA.zip Payload
+          ditto -c -k --keepParent --norsrc --noextattr --noqtn Payload ScreenTranslate-IPA.zip && unzip -l ScreenTranslate-IPA.zip | head -20
     artifacts:
       - ScreenTranslate-IPA.zip
