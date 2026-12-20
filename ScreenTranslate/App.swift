@@ -6,6 +6,7 @@ import PhotosUI
 @main struct ScreenTranslateApp: App { var body: some Scene { WindowGroup { ContentView() } } }
 
 struct ContentView: View {
+    @ObservedObject private var pip = PiP.shared
     @State private var item: PhotosPickerItem?
     @State private var image: UIImage?
     @State private var original = ""
@@ -33,6 +34,10 @@ struct ContentView: View {
                         Label("画中画悬浮显示", systemImage:"pip.enter").frame(maxWidth:.infinity).padding()
                             .background(Color.green).foregroundColor(.white).cornerRadius(12)
                     }
+                }
+                if !pip.status.isEmpty {
+                    Text(pip.status).font(.footnote).foregroundColor(.orange)
+                        .frame(maxWidth:.infinity,alignment:.leading)
                 }
                 Spacer()
                 Text("切到别的 App 后译文小窗会一直悬浮，可拖动缩放").font(.footnote).foregroundColor(.secondary)
@@ -78,31 +83,76 @@ enum Translator {
     }
 }
 
-final class PiP: NSObject, AVPictureInPictureControllerDelegate {
+final class PiP: NSObject, ObservableObject, AVPictureInPictureControllerDelegate {
     static let shared = PiP()
+    @Published var status = ""
     private var controller: AVPictureInPictureController?
     private var player: AVPlayer?
+    private var layer: AVPlayerLayer?
+    private var observation: NSKeyValueObservation?
+    private var endObserver: NSObjectProtocol?
+    private var started = false
+    private func setStatus(_ s:String) { DispatchQueue.main.async { self.status = s } }
     func show(text:String) {
+        guard AVPictureInPictureController.isPictureInPictureSupported() else {
+            setStatus("这台设备不支持画中画"); return
+        }
+        setStatus("正在准备小窗…")
+        started = false
+        observation?.invalidate(); observation = nil
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        layer?.removeFromSuperlayer()
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode:.moviePlayback)
         try? AVAudioSession.sharedInstance().setActive(true)
         let img = render(text:text)
-        guard let url = makeVideo(image:img) else { return }
-        player = AVPlayer(url:url); player?.isMuted = true
+        guard let url = makeVideo(image:img) else { setStatus("小窗视频生成失败"); return }
+        player = AVPlayer(url:url)
         player?.actionAtItemEnd = .none
-        NotificationCenter.default.addObserver(forName:.AVPlayerItemDidPlayToEndTime, object:player?.currentItem, queue:.main) { [weak self] _ in
+        endObserver = NotificationCenter.default.addObserver(forName:.AVPlayerItemDidPlayToEndTime, object:player?.currentItem, queue:.main) { [weak self] _ in
             self?.player?.seek(to:.zero); self?.player?.play()
         }
         let layer = AVPlayerLayer(player:player)
-        layer.frame = CGRect(x:20,y:600,width:320,height:180)
-        if let win = UIApplication.shared.connectedScenes.compactMap({$0 as? UIWindowScene}).first?.windows.first {
-            layer.opacity = 1
-            win.layer.addSublayer(layer)
+        layer.videoGravity = .resizeAspect
+        self.layer = layer
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard let win = scenes.flatMap({ $0.windows }).first(where:{ $0.isKeyWindow }) ?? scenes.first?.windows.first else {
+            setStatus("没找到当前窗口"); return
         }
-        guard AVPictureInPictureController.isPictureInPictureSupported() else { return }
-        controller = AVPictureInPictureController(playerLayer:layer)
-        controller?.delegate = self
+        let w = win.bounds.width - 40
+        layer.frame = CGRect(x:20, y:win.bounds.height - w*9/16 - 60, width:w, height:w*9/16)
+        layer.opacity = 1
+        win.layer.addSublayer(layer)
+        guard let c = AVPictureInPictureController(playerLayer:layer) else {
+            setStatus("画中画控制器创建失败"); return
+        }
+        c.delegate = self
+        c.canStartPictureInPictureAutomaticallyFromInline = true
+        controller = c
+        // 必须等系统说 isPictureInPicturePossible 才能启动，固定延时硬启动会被系统静默拒绝
+        observation = c.observe(\.isPictureInPicturePossible, options:[.initial,.new]) { [weak self] ctrl,_ in
+            guard let self, ctrl.isPictureInPicturePossible, !ctrl.isPictureInPictureActive, !self.started else { return }
+            self.started = true
+            DispatchQueue.main.async { ctrl.startPictureInPicture() }
+        }
         player?.play()
-        DispatchQueue.main.asyncAfter(deadline:.now()+0.4) { self.controller?.startPictureInPicture() }
+        DispatchQueue.main.asyncAfter(deadline:.now()+4) { [weak self] in
+            guard let self, let c = self.controller, !c.isPictureInPictureActive else { return }
+            self.setStatus("小窗没启动（possible=\(c.isPictureInPicturePossible)），把这行截图发我")
+        }
+    }
+    func pictureInPictureControllerWillStartPictureInPicture(_ c: AVPictureInPictureController) {
+        setStatus("小窗已启动，切到别的 App 就能看到译文悬浮")
+    }
+    func pictureInPictureController(_ c: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
+        setStatus("小窗启动失败：\(error.localizedDescription)")
+    }
+    func pictureInPictureControllerDidStopPictureInPicture(_ c: AVPictureInPictureController) {
+        layer?.removeFromSuperlayer(); layer = nil
+        setStatus("")
+    }
+    func pictureInPictureController(_ c: AVPictureInPictureController,
+        restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void) {
+        completionHandler(true)
     }
     func render(text:String) -> UIImage {
         let size = CGSize(width:640,height:360)
@@ -131,9 +181,11 @@ final class PiP: NSObject, AVPictureInPictureControllerDelegate {
         let ctx = CGContext(data:CVPixelBufferGetBaseAddress(buf), width:640, height:360,
             bitsPerComponent:8, bytesPerRow:CVPixelBufferGetBytesPerRow(buf),
             space:CGColorSpaceCreateDeviceRGB(), bitmapInfo:CGImageAlphaInfo.noneSkipFirst.rawValue)
+        // 像素缓冲原点与图片相反，不翻转译文会上下颠倒
+        ctx?.translateBy(x:0, y:360); ctx?.scaleBy(x:1, y:-1)
         if let cg = image.cgImage { ctx?.draw(cg, in:CGRect(x:0,y:0,width:640,height:360)) }
         CVPixelBufferUnlockBaseAddress(buf, [])
-        for t in [0, 30, 60] { while !input.isReadyForMoreMediaData { Thread.sleep(forTimeInterval:0.05) }; adaptor.append(buf, withPresentationTime:CMTime(value:CMTimeValue(t), timescale:10)) }
+        for t in 0..<10 { while !input.isReadyForMoreMediaData { Thread.sleep(forTimeInterval:0.05) }; adaptor.append(buf, withPresentationTime:CMTime(value:CMTimeValue(t), timescale:1)) }
         input.markAsFinished()
         let sem = DispatchSemaphore(value:0); writer.finishWriting { sem.signal() }; sem.wait()
         return url
